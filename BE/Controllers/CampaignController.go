@@ -2,7 +2,9 @@ package Controllers
 
 import (
 	"net/http"
+	"strconv"
 	"wan-api-kol-event/Const"
+	"wan-api-kol-event/DTO"
 	"wan-api-kol-event/Logic"
 	"wan-api-kol-event/ViewModels"
 
@@ -10,37 +12,87 @@ import (
 	"github.com/google/uuid"
 )
 
-func GetKolsController(context *gin.Context) {
-	var KolsVM ViewModels.KolViewModel
-	var guid = uuid.New().String()
+func GetKolsController(c *gin.Context) {
+	var vm ViewModels.KolViewModel
+	vm.Guid = uuid.New().String()
 
-	// * Get Kols from the database based on the range of pageIndex and pageSize
-	// * TODO: Implement the logic to get parameters from the request
-	// ? If parameter passed in the request is not valid, return the response with HTTP Status Bad Request (400)
-	// @params: pageIndex
-	// @params: pageSize
+	// 1) parse query
+	pageIndex, err1 := strconv.Atoi(c.DefaultQuery("pageIndex", "1"))
+	pageSize, err2 := strconv.Atoi(c.DefaultQuery("pageSize", "100"))
+	if err1 != nil || err2 != nil || pageIndex < 1 || pageSize < 1 {
+		vm.Result = Const.UnSuccess
+		vm.ErrorMessage = "Invalid pageIndex or pageSize"
+		c.JSON(http.StatusBadRequest, vm)
+		return
+	}
+	if pageSize > 200 {
+		pageSize = 200
+	}
 
-	// * Perform Logic Here
-	// ! Pass the parameters to the Logic Layer
-	kols, error := Logic.GetKolLogic()
-	if error != nil {
-		KolsVM.Result = Const.UnSuccess
-		KolsVM.ErrorMessage = error.Error()
-		KolsVM.PageIndex = 1 // * change this to the actual page index from the request
-		KolsVM.PageSize = 10 // * change this to the actual page size from the request
-		KolsVM.Guid = guid
-		context.JSON(http.StatusInternalServerError, KolsVM)
+	// optional: allow query useActiveDate=true/false
+	useActiveDate := c.DefaultQuery("useActiveDate", "true") != "false"
+
+	// 2) logic
+	kols, total, err := Logic.GetKolLogic(pageIndex, pageSize, useActiveDate)
+	if err != nil {
+		vm.Result = Const.UnSuccess
+		vm.ErrorMessage = err.Error()
+		vm.PageIndex = pageIndex
+		vm.PageSize = pageSize
+		vm.TotalCount = 0
+		c.JSON(http.StatusInternalServerError, vm)
 		return
 	}
 
-	// * Return the response after the logic is executed
-	// ? If the logic is successful, return the response with HTTP Status OK (200)
-	KolsVM.Result = Const.Success
-	KolsVM.ErrorMessage = ""
-	KolsVM.PageIndex = 1 // * change this to the actual page index from the request
-	KolsVM.PageSize = 10 // * change this to the actual page size from the request
-	KolsVM.Guid = guid
-	KolsVM.KOL = kols
-	KolsVM.TotalCount = int64(len(kols))
-	context.JSON(http.StatusOK, KolsVM)
+	// 3) map -> PascalCase DTO
+	out := make([]DTO.KolResponseDTO, 0, len(kols))
+	for _, k := range kols {
+		verification := "Pending"
+		if k.VerificationStatus {
+			verification = "Verified"
+		}
+		liveness := "Failed"
+		if k.LivenessStatus {
+			liveness = "Passed"
+		}
+
+		out = append(out, DTO.KolResponseDTO{
+			KolID:                k.KolID,
+			UserProfileID:        k.UserProfileID,
+			Language:             k.Language,
+			Education:            k.Education,
+			ExpectedSalary:       k.ExpectedSalary,
+			ExpectedSalaryEnable: k.ExpectedSalaryEnable,
+			ChannelSettingTypeID: k.ChannelSettingTypeID,
+			IDFrontURL:           k.IDFrontURL,
+			IDBackURL:            k.IDBackURL,
+			PortraitURL:          k.PortraitURL,
+			RewardID:             k.RewardID,
+			PaymentMethodID:      k.PaymentMethodID,
+			TestimonialsID:       k.TestimonialsID,
+			VerificationStatus:   verification,
+			Enabled:              k.Enabled,
+			ActiveDate:           k.ActiveDate,
+			Active:               k.Active,
+			CreatedBy:            k.CreatedBy,
+			CreatedDate:          k.CreatedDate,
+			ModifiedBy:           k.ModifiedBy,
+			ModifiedDate:         k.ModifiedDate,
+			IsRemove:             k.IsRemove,
+			IsOnBoarding:         k.IsOnBoarding,
+			Code:                 k.Code,
+			PortraitRightURL:     k.PortraitRightURL,
+			PortraitLeftURL:      k.PortraitLeftURL,
+			LivenessStatus:       liveness,
+		})
+	}
+
+	// 4) fill response viewmodel fields
+	vm.Result = Const.Success
+	vm.ErrorMessage = ""
+	vm.PageIndex = pageIndex
+	vm.PageSize = pageSize
+	vm.TotalCount = total
+	vm.KolInformation = out
+	c.JSON(http.StatusOK, vm)
 }
